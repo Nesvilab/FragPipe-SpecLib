@@ -106,7 +106,9 @@ class psmtsv:
 		def match_modifications(peptide, um, modified_peptide_attribute):
 			modified_peptide = peptide['peptide_sequence']
 
-			# parse terminal modifications
+			# parse terminal modifications.
+			# psm.tsv reports the delta (modification) mass only - it does NOT include the
+			# N-terminal H or C-terminal OH - so, unlike the pepXML path, nothing is subtracted here.
 			nterm_modification = ""
 			if peptide['nterm_modification'] != '':
 				nterm_modification = peptide['nterm_modification']
@@ -119,7 +121,7 @@ class psmtsv:
 			if "M|" in peptide[modified_peptide_attribute]:
 				for modification in peptide[modified_peptide_attribute].split('|')[1:]:
 					site, mass = modification.split('$')
-					delta_mass = float(mass)		# psm.tsv mod masses are just the mod, does not include residue mass
+					delta_mass = float(mass)		# psm.tsv mod masses are the delta (mod) only (not residue+mod), so no subtraction (cf. pepXML)
 					modifications[int(site)] = delta_mass
 
 			massdiff = float(peptide['massdiff'])
@@ -162,7 +164,8 @@ class psmtsv:
 					if self.ignore_unannotated:
 						return ''		# set empty modified peptide to ignore with later filtering
 					elif self.enable_unannotated:
-						modified_peptide = f'.[{round(nterm_modification, 6)}]{modified_peptide}'
+						# write a signed delta: a leading '+'/'-' makes OpenMS treat the bracket as a delta mass.
+						modified_peptide = f'.[{"+" if nterm_modification > 0 else ""}{round(nterm_modification, 6)}]{modified_peptide}'
 					else:
 						raise click.ClickException("Error: Could not annotate N-terminus from peptide %s with delta mass %s." % (peptide['peptide_sequence'], nterm_modification))
 				else:
@@ -177,7 +180,8 @@ class psmtsv:
 					if self.ignore_unannotated:
 						return ''		# set empty modified peptide to ignore with later filtering
 					elif self.enable_unannotated:
-						modified_peptide = f'{modified_peptide}.[{round(cterm_modification, 6)}]'
+						# write a signed delta: a leading '+'/'-' makes OpenMS treat the bracket as a delta mass.
+						modified_peptide = f'{modified_peptide}.[{"+" if cterm_modification > 0 else ""}{round(cterm_modification, 6)}]'
 					else:
 						raise click.ClickException("Error: Could not annotate C-terminus from peptide %s with delta mass %s." % (peptide['peptide_sequence'], cterm_modification))
 				else:
@@ -303,20 +307,22 @@ class pepxml:
 								'U': 150.95363, 'O': 237.14773, 'B': 0, 'J': 0, 'X': 0, 'Z': 0}
 			modified_peptide = peptide['peptide_sequence']
 
-			# parse terminal modifications
+			# parse terminal modifications.
+			# pepXML mod_nterm_mass / mod_cterm_mass are ABSOLUTE terminus masses (bare terminus + mod),
+			# so subtract the unmodified terminus to recover the delta (cf. psm.tsv, which already stores deltas).
 			nterm_modification = ""
 			if peptide['nterm_modification'] != '':
-				nterm_modification = peptide['nterm_modification'] - 1.0078
+				nterm_modification = peptide['nterm_modification'] - 1.00783	# - bare N-terminal H (monoisotopic)
 			cterm_modification = ""
 			if peptide['cterm_modification'] != '':
-				cterm_modification = peptide['cterm_modification'] - 18.0153
+				cterm_modification = peptide['cterm_modification'] - 17.00274	# - bare C-terminal OH (monoisotopic)
 
 			# parse closed modifications
 			modifications = {}
 			if "M|" in peptide['modifications']:
 				for modification in peptide['modifications'].split('|')[1:]:
 					site, mass = modification.split('$')
-					delta_mass = float(mass) - monomeric_masses[peptide['peptide_sequence'][int(site)-1]]
+					delta_mass = float(mass) - monomeric_masses[peptide['peptide_sequence'][int(site)-1]]	# pepXML stores residue+mod (absolute); subtract the residue mass to get the delta
 					modifications[int(site)] = delta_mass
 
 			massdiff = float(peptide['massdiff'])
@@ -355,7 +361,8 @@ class pepxml:
 
 				if record_id_nterm == -1:
 					if self.enable_unannotated:
-						modified_peptide = f'.[{round(nterm_modification, 6)}]{modified_peptide}'
+						# write a signed delta so OpenMS treats the bracket as a delta mass
+						modified_peptide = f'.[{"+" if nterm_modification > 0 else ""}{round(nterm_modification, 6)}]{modified_peptide}'
 					else:
 						raise click.ClickException("Error: Could not annotate N-terminus from peptide %s with delta mass %s." % (peptide['peptide_sequence'], nterm_modification))
 				else:
@@ -368,7 +375,8 @@ class pepxml:
 
 				if record_id_cterm == -1:
 					if self.enable_unannotated:
-						modified_peptide = f'{modified_peptide}.[{round(cterm_modification, 6)}]'
+						# write a signed delta so OpenMS treats the bracket as a delta mass
+						modified_peptide = f'{modified_peptide}.[{"+" if cterm_modification > 0 else ""}{round(cterm_modification, 6)}]'
 					else:
 						raise click.ClickException("Error: Could not annotate C-terminus from peptide %s with delta mass %s." % (peptide['peptide_sequence'], cterm_modification))
 				else:
